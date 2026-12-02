@@ -20,6 +20,7 @@ export default function Navbar({ onOpenMobileMenu, onResetHome }: NavbarProps) {
 
   const navLinks = [
     { label: "Home", href: "/home" },
+    { label: "IoT", href: "/iot" },
     { label: "Profile", href: "/profile" },
     { label: "Library", href: "/library" },
     { label: "Settings", href: "/settings" },
