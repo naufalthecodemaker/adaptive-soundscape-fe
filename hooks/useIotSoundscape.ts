@@ -5,6 +5,7 @@ import mqtt, { MqttClient } from "mqtt";
 import { AnalyzeSoundResponseData, PreferenceSoundType, SoundType } from "@/types/api";
 
 export const MQTT_BROKER_WSS = "wss://broker.hivemq.com:8884/mqtt";
+export const MQTT_BROKER_WS = "ws://broker.hivemq.com:8000/mqtt";
 export const TOPIC_TELEMETRY = "soundmask_kel02/node1/telemetry";
 export const TOPIC_STATUS = "soundmask_kel02/node1/status";
 export const TOPIC_CMD_RECORD = "soundmask_kel02/command/record";
@@ -42,6 +43,13 @@ export const IOT_SOUND_PROFILES: IotSoundProfileOption[] = [
   { id: "wind", label: "Wind", apiSound: "wind_real", dbType: "wind" },
   { id: "water_stream", label: "Water Stream", apiSound: "water_stream_real", dbType: "water_stream" },
 ];
+
+function getMqttBrokerUrl(): string {
+  if (typeof window !== "undefined" && window.location.protocol === "http:") {
+    return MQTT_BROKER_WS;
+  }
+  return MQTT_BROKER_WSS;
+}
 
 export function findProfileByApiSound(apiSound?: string): IotSoundProfileOption {
   return (
@@ -187,10 +195,14 @@ export function useIotSoundscape(selectedApiSound: SoundType) {
   }, []);
 
   useEffect(() => {
+    const brokerUrl = getMqttBrokerUrl();
     const clientId = `WEB_SOUNDSCAPE_${Math.random().toString(16).slice(2, 10)}`;
-    const client = mqtt.connect(MQTT_BROKER_WSS, {
+
+    const client = mqtt.connect(brokerUrl, {
       clientId,
+      protocolVersion: 4, 
       clean: true,
+      keepalive: 30,
       reconnectPeriod: 3000,
       connectTimeout: 10000,
     });
@@ -198,8 +210,9 @@ export function useIotSoundscape(selectedApiSound: SoundType) {
 
     client.on("connect", () => {
       setMqttConnected(true);
-      client.subscribe([TOPIC_TELEMETRY, TOPIC_STATUS, TOPIC_CMD_RECORD, TOPIC_RESULT_READY]);
-      setState((prev) => (prev === "connecting" ? "monitoring" : prev));
+      setErrorMessage("");
+      client.subscribe([TOPIC_TELEMETRY, TOPIC_STATUS, TOPIC_CMD_RECORD, TOPIC_RESULT_READY], { qos: 0 });
+      setState((prev) => (prev === "connecting" || prev === "failed" ? "monitoring" : prev));
     });
 
     client.on("reconnect", () => {
@@ -215,14 +228,16 @@ export function useIotSoundscape(selectedApiSound: SoundType) {
     });
 
     client.on("error", (err) => {
-      console.warn("MQTT error:", err?.message || err);
+      const msg = err?.message || "Failed to connect to MQTT WebSocket broker.";
+      console.warn("MQTT error:", msg);
+      setMqttConnected(false);
+      setErrorMessage(msg);
     });
 
     client.on("message", (topic, messageBuffer) => {
       const raw = messageBuffer.toString("utf-8").trim();
       let doc: any;
       try {
-        // Antisipasi jika masih ada karakter di luar objek JSON
         const firstBrace = raw.indexOf("{");
         const lastBrace = raw.lastIndexOf("}");
         const cleanJson =
@@ -281,7 +296,6 @@ export function useIotSoundscape(selectedApiSound: SoundType) {
             const matched = findProfileByApiSound(String(doc.sound));
             setActiveApiSound(matched.apiSound);
           }
-          // Sinkronkan UI Web jika tombol fisik Node 2 ditekan
           if (doc.source !== "web_dashboard" && doc.source !== "web_auto_noise") {
             setErrorMessage("");
             setAnalysisResult(null);
@@ -314,7 +328,6 @@ export function useIotSoundscape(selectedApiSound: SoundType) {
           setState("analyzing");
         } else if (st === "ready") {
           setRecordProgressSec(RECORD_DURATION_S);
-          // Tetap di analyzing sebentar sampai payload JSON TOPIC_RESULT_READY tiba
           setState((prev) => (prev === "ready" ? "ready" : "analyzing"));
         } else if (st === "error") {
           setErrorMessage(
